@@ -130,4 +130,43 @@ defmodule Explorer.Utility.VersionUpgradeTest do
 
     result
   end
+
+  describe "Fluent staged deployment" do
+    setup do
+      config = Application.get_env(:explorer, VersionUpgrade, []) || []
+      Application.put_env(:explorer, VersionUpgrade, Keyword.merge(config, enabled: true))
+      on_exit(fn -> Application.put_env(:explorer, VersionUpgrade, config) end)
+      :ok
+    end
+
+    test "rejects v10.2.4 even when the v11 migration is marked completed" do
+      Constants.insert_current_backend_version("10.2.4")
+      MigrationStatus.set_status(FillInternalTransactionsAddressIds.migration_name(), "completed")
+
+      assert_raise RuntimeError, ~r/allowed only from version 11.0.2/, fn ->
+        VersionUpgrade.validate_before_migrations()
+      end
+
+      assert Constants.get_current_backend_version() == "10.2.4"
+    end
+
+    test "rejects the intermediate release while its address migration is running" do
+      Constants.insert_current_backend_version("11.3.3")
+      MigrationStatus.set_status(FillInternalTransactionsAddressIds.migration_name(), "started")
+
+      assert_raise RuntimeError, ~r/fill_internal_transactions_address_ids/, fn ->
+        VersionUpgrade.validate_before_migrations()
+      end
+
+      assert Constants.get_current_backend_version() == "11.3.3"
+    end
+
+    test "accepts v11.3.3 after the address migration completes" do
+      Constants.insert_current_backend_version("11.3.3")
+      MigrationStatus.set_status(FillInternalTransactionsAddressIds.migration_name(), "completed")
+
+      assert :ok == VersionUpgrade.validate_before_migrations()
+      assert Constants.get_current_backend_version() == "11.3.3"
+    end
+  end
 end

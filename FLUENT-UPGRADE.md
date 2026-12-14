@@ -1,5 +1,15 @@
 # Fluent upgrade to Blockscout v12.1.0
 
+## Existing database upgrade sequence
+
+Existing v10.2.4 databases require `v11.3.3-patched` before `v12.1.0-patched`.
+Complete the v10 primary-key migration before v11, then keep the v11 application
+running until `fill_internal_transactions_address_ids` is `completed` and its
+stored backend version is updated. A direct v10-to-v12 upgrade is rejected.
+Follow the [staged database upgrade procedure](FLUENT-DATABASE-UPGRADE.md), which
+includes a read-only preflight query. Fresh-database validation below does not
+validate an existing-database upgrade or its background migration completion.
+
 ## Source history
 
 - Backend branch: `v12.1.0-patched`, based directly on stable tag `v12.1.0`.
@@ -69,6 +79,8 @@ change the verifier protocol or its compiled-bytecode format.
 
 ## v12.1.0 validation
 
+- 14 upgrade-guard regressions pass, including rejection of v10.2.4 and an
+  unfinished v11 migration, and acceptance of a completed v11.3.3 upgrade stage.
 - Compiles with `--warnings-as-errors` for `CHAIN_TYPE=fluent` and bridged tokens enabled.
 - Fresh ordinary, account and bridged-token database migrations pass on isolated PostgreSQL 17.12.
 - 64 selected regression cases pass in separate test processes: 29 Explorer,

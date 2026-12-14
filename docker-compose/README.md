@@ -46,6 +46,11 @@ is configured with `CORS_ALLOWED_ORIGIN_REGEX`.
 
 ## Upgrading an existing deployment
 
+An existing v10.2.4 database must pass through `v11.3.3-patched` and finish its
+background migrations before this v12 backend can start. Follow the
+[staged database upgrade procedure](../FLUENT-DATABASE-UPGRADE.md) and its
+read-only migration-status checks before changing backend images.
+
 Back up both databases before starting the new backend, which applies the
 upstream migrations on startup. Keep the existing `.env` credentials and all
 database, Redis, and DETS paths. The Compose files retain PostgreSQL 17; upgrade
