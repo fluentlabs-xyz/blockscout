@@ -76,6 +76,11 @@ server {
     # Frontend (optional)
     # =========================
     location / {
+        # Allow large response headers from the frontend.
+        proxy_buffer_size       128k;
+        proxy_buffers           8 256k;
+        proxy_busy_buffers_size 512k;
+
         proxy_pass ${FRONT_PROXY_PASS};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
