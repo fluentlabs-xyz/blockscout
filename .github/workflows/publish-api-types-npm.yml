@@ -22,7 +22,7 @@ on:
 env:
   OTP_VERSION: "29.1.2"
   ELIXIR_VERSION: "1.20.5"
-  NODE_VERSION: "22"
+  NODE_VERSION: "24.22.1"
 
 permissions:
   id-token: write
@@ -113,7 +113,7 @@ jobs:
           mix deps.get
           mix deps.compile --skip-umbrella-children
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm

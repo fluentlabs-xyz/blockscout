@@ -474,6 +474,7 @@ defmodule ConfigHelper do
     "eden" => :eden,
     "ethereum" => :ethereum,
     "filecoin" => :filecoin,
+    "fluent" => :fluent,
     "optimism" => :optimism,
     "rsk" => :rsk,
     "scroll" => :scroll,

@@ -48,6 +48,8 @@ defmodule BlockScoutWeb.Chain do
   }
 
   alias Explorer.Chain.Cache.BlockNumber
+  alias Explorer.Chain.Fluent.Batch, as: FluentBatch
+  alias Explorer.Chain.Fluent.Bridge, as: FluentBridge
   alias Explorer.Chain.Optimism.FrameSequence, as: OptimismFrameSequence
   alias Explorer.Chain.Optimism.InteropMessage, as: OptimismInteropMessage
   alias Explorer.Chain.Optimism.OutputRoot, as: OptimismOutputRoot
@@ -1036,8 +1038,16 @@ defmodule BlockScoutWeb.Chain do
     %{number: number}
   end
 
+  def paging_params(%FluentBatch{number: number}) do
+    %{number: number}
+  end
+
   def paging_params(%ScrollBridge{index: id}) do
     %{id: id}
+  end
+
+  def paging_params(%FluentBridge{nonce: nonce}) do
+    %{id: nonce}
   end
 
   def paging_params(%Instance{token_id: token_id}) do

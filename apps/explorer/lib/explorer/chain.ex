@@ -84,6 +84,59 @@ defmodule Explorer.Chain do
   @default_page_size 50
   @default_paging_options %PagingOptions{page_size: @default_page_size}
 
+  @runtime_upgraded_topic_hash "0x2b9d873d8fe3cc1332bb875ae358b40fd305d1776ebe63cc80bac10fd3cf057b"
+  @bridge_sent_message_topic_hash "0x" <>
+                                    Base.encode16(
+                                      ExKeccak.hash_256(
+                                        "SentMessage(address,address,uint256,uint256,uint256,uint256,uint256,bytes32,bytes)"
+                                      ),
+                                      case: :lower
+                                    )
+
+  @bridge_legacy_sent_message_topic_hash "0x" <>
+                                           Base.encode16(
+                                             ExKeccak.hash_256(
+                                               "SentMessage(address,address,uint256,uint256,uint256,uint256,bytes32,bytes)"
+                                             ),
+                                             case: :lower
+                                           )
+
+  @bridge_received_message_topic_hash "0xc5797c3a3c0e6c245576d05b8c3929881b44e1a21fdb4f1b118ede3c009683c5"
+  @bridge_rollback_message_topic_hash "0x" <>
+                                        Base.encode16(
+                                          ExKeccak.hash_256("RollbackMessage(bytes32,uint256)"),
+                                          case: :lower
+                                        )
+
+  @bridge_retried_failed_message_topic_hash "0x" <>
+                                              Base.encode16(
+                                                ExKeccak.hash_256("RetriedFailedMessage(bytes32,bool,bytes)"),
+                                                case: :lower
+                                              )
+
+  @bridge_received_message_rollback_topic_hash "0x" <>
+                                                 Base.encode16(
+                                                   ExKeccak.hash_256("ReceivedMessageRollback(bytes32,bool,bytes)"),
+                                                   case: :lower
+                                                 )
+  @bridge_operation_topics %{
+    all: [
+      @bridge_sent_message_topic_hash,
+      @bridge_legacy_sent_message_topic_hash,
+      @bridge_received_message_topic_hash,
+      @bridge_rollback_message_topic_hash,
+      @bridge_retried_failed_message_topic_hash,
+      @bridge_received_message_rollback_topic_hash
+    ],
+    deposit: [@bridge_sent_message_topic_hash, @bridge_legacy_sent_message_topic_hash],
+    withdraw: [
+      @bridge_received_message_topic_hash,
+      @bridge_rollback_message_topic_hash,
+      @bridge_retried_failed_message_topic_hash,
+      @bridge_received_message_rollback_topic_hash
+    ]
+  }
+
   @token_transfers_per_transaction_preview 10
 
   @revert_msg_prefix_1 "Revert: "
@@ -269,6 +322,205 @@ defmodule Explorer.Chain do
       )
 
     from(log in base_query, where: ^dynamic)
+  end
+
+  @doc """
+  Returns paginated runtime-upgrade logs for a specific `genesis_hash`
+  (EVM `topic2`, stored as `third_topic` in Blockscout logs schema).
+  """
+  @spec runtime_upgrades_by_genesis_hash(Hash.Address.t(), Hash.Full.t(), [paging_options | api?]) :: [Log.t()]
+  def runtime_upgrades_by_genesis_hash(address_hash, genesis_hash, options \\ []) when is_list(options) do
+    fluent_event_logs(address_hash, [@runtime_upgraded_topic_hash], options, fn query ->
+      Log.filter_by_topic_query(query, :third_topic, genesis_hash)
+    end)
+  end
+
+  @doc """
+  Returns paginated bridge operation logs (`deposit`/`withdraw`) for a specific bridge address.
+  """
+  @spec bridge_operations(Hash.Address.t(), :all | :deposit | :withdraw, [paging_options | api?]) :: [Log.t()]
+  def bridge_operations(address_hash, operation \\ :all, options \\ [])
+      when operation in [:all, :deposit, :withdraw] and is_list(options) do
+    topics = Map.fetch!(@bridge_operation_topics, operation)
+    fluent_event_logs(address_hash, topics, options, & &1)
+  end
+
+  @doc """
+  Returns runtime-upgrade aggregates for an address grouped by `genesis_hash`
+  (EVM `topic2`, stored as `third_topic` in Blockscout logs schema).
+
+  The query filters logs by the `RuntimeUpgraded` event signature and produces one item per
+  `genesis_hash` with:
+  - `genesis_hash`
+  - `genesis_version` (decoded from event data)
+  - `upgrades_count`
+  """
+  @spec address_to_runtime_upgrades(Hash.Address.t(), [api?]) :: [map()]
+  def address_to_runtime_upgrades(address_hash, options \\ []) when is_list(options) do
+    from_block = from_block(options)
+    to_block = to_block(options)
+
+    base_query =
+      from(log in Log,
+        where: not is_nil(log.third_topic),
+        inner_join: block in Block,
+        on: block.number == log.block_number,
+        where: block.consensus == true
+      )
+      |> Log.address_match_query(address_hash)
+      |> Log.filter_by_topic_query(:first_topic, @runtime_upgraded_topic_hash)
+      |> BlockReaderGeneral.where_block_number_in_period(from_block, to_block)
+
+    grouped_rows =
+      from(log in base_query,
+        group_by: log.third_topic,
+        select: %{
+          genesis_hash: log.third_topic,
+          upgrades_count: count(log.index),
+          latest_block_number: max(log.block_number)
+        }
+      )
+      |> select_repo(options).all()
+      |> Enum.group_by(& &1.genesis_hash)
+      |> Enum.map(fn {genesis_hash, rows} ->
+        %{
+          genesis_hash: genesis_hash,
+          upgrades_count: Enum.sum(Enum.map(rows, & &1.upgrades_count)),
+          latest_block_number: rows |> Enum.map(& &1.latest_block_number) |> Enum.max()
+        }
+      end)
+
+    latest_data_by_hash =
+      from(log in base_query,
+        distinct: log.third_topic,
+        order_by: [asc: log.third_topic, desc: log.block_number, desc: log.index],
+        select: %{
+          genesis_hash: log.third_topic,
+          data: log.data,
+          compressed_data: log.compressed_data,
+          block_number: log.block_number,
+          index: log.index
+        }
+      )
+      |> select_repo(options).all()
+      |> Enum.sort_by(&{&1.block_number, &1.index}, :desc)
+      |> Enum.uniq_by(& &1.genesis_hash)
+      |> Map.new(fn log -> {log.genesis_hash, log.data || log.compressed_data} end)
+
+    grouped_rows
+    |> Enum.map(fn grouped_row ->
+      %{
+        genesis_hash: grouped_row.genesis_hash,
+        genesis_version:
+          latest_data_by_hash
+          |> Map.get(grouped_row.genesis_hash)
+          |> decode_runtime_upgrade_genesis_version(),
+        upgrades_count: grouped_row.upgrades_count,
+        latest_block_number: grouped_row.latest_block_number
+      }
+    end)
+    |> Enum.sort_by(& &1.latest_block_number, :desc)
+    |> Enum.map(&Map.delete(&1, :latest_block_number))
+  end
+
+  defp fluent_event_logs(address_hash, topics, options, extra_filter) do
+    paging_options = Keyword.get(options, :paging_options) || @default_paging_options
+
+    case paging_options do
+      %PagingOptions{key: {0, 0}} ->
+        []
+
+      _ ->
+        from_block = from_block(options)
+        to_block = to_block(options)
+
+        query =
+          Log.address_match_union_query(
+            address_hash,
+            fn address_match_dynamic ->
+              Log
+              |> where(^address_match_dynamic)
+              |> Log.filter_by_topic_query(:first_topic, topics)
+              |> extra_filter.()
+              |> join(:inner, [log], block in Block, on: block.number == log.block_number)
+              |> where([_log, block], block.consensus == true)
+              |> page_logs(paging_options)
+              |> BlockReaderGeneral.where_block_number_in_period(from_block, to_block)
+            end,
+            fn query ->
+              query
+              |> order_by([log], desc: log.block_number, desc: log.index)
+              |> limit(^paging_options.page_size)
+            end
+          )
+
+        query
+        |> select_repo(options).all()
+        |> Enum.take(paging_options.page_size)
+        |> Log.preload_block(select_repo(options))
+        |> Log.preload_transaction([], select_repo(options))
+        |> Log.preload_address(options, select_repo(options))
+        |> Log.prepare_data()
+        |> Log.prepare_first_topic()
+    end
+  end
+
+  defp decode_runtime_upgrade_genesis_version(%Data{bytes: bytes}) when is_binary(bytes) do
+    if byte_size(bytes) < 32 do
+      nil
+    else
+      tuple_offset = decode_word(bytes, 0)
+
+      decode_tuple_encoded_runtime_upgrade_genesis_version(bytes, tuple_offset) ||
+        decode_dynamic_string(bytes, 0) ||
+        decode_dynamic_string(bytes, tuple_offset)
+    end
+  end
+
+  defp decode_runtime_upgrade_genesis_version(_), do: nil
+
+  defp decode_tuple_encoded_runtime_upgrade_genesis_version(bytes, tuple_offset) do
+    with true <- is_integer(tuple_offset) and tuple_offset >= 0,
+         true <- tuple_offset + 64 <= byte_size(bytes),
+         string_relative_offset <- decode_word(bytes, tuple_offset),
+         true <- is_integer(string_relative_offset),
+         string_length_offset <- tuple_offset + string_relative_offset,
+         true <- string_length_offset + 32 <= byte_size(bytes),
+         string_length <- decode_word(bytes, string_length_offset),
+         true <- is_integer(string_length) and string_length >= 0,
+         string_offset <- string_length_offset + 32,
+         true <- string_offset + string_length <= byte_size(bytes),
+         string_binary <- binary_part(bytes, string_offset, string_length),
+         true <- String.valid?(string_binary) do
+      string_binary
+    else
+      _ -> nil
+    end
+  end
+
+  defp decode_dynamic_string(bytes, head_offset) do
+    with true <- is_integer(head_offset) and head_offset >= 0,
+         true <- head_offset + 32 <= byte_size(bytes),
+         string_offset <- decode_word(bytes, head_offset),
+         true <- is_integer(string_offset),
+         length_offset <- head_offset + string_offset,
+         true <- length_offset + 32 <= byte_size(bytes),
+         string_length <- decode_word(bytes, length_offset),
+         true <- is_integer(string_length) and string_length >= 0,
+         string_offset <- length_offset + 32,
+         true <- string_offset + string_length <= byte_size(bytes),
+         string_binary <- binary_part(bytes, string_offset, string_length),
+         true <- String.valid?(string_binary) do
+      string_binary
+    else
+      _ -> nil
+    end
+  end
+
+  defp decode_word(bytes, offset) do
+    bytes
+    |> binary_part(offset, 32)
+    |> :binary.decode_unsigned()
   end
 
   @doc """

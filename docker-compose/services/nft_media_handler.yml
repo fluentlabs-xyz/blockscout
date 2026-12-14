@@ -2,7 +2,7 @@ version: '3.9'
 
 services:
   nft_media_handler:
-    image: ghcr.io/blockscout/${DOCKER_REPO:-blockscout}:${DOCKER_TAG:-latest}
+    image: ${BLOCKSCOUT_BACKEND_DOCKER_IMAGE:-ghcr.io/fluentlabs-xyz/blockscout}:${BLOCKSCOUT_BACKEND_DOCKER_TAG:-v12.1.0-patched}
     pull_policy: always
     restart: always
     stop_grace_period: 5m
@@ -13,4 +13,4 @@ services:
     env_file:
       -  ../envs/common-nft-media-handler.env
     volumes:
-      - ./logs/:/app/logs/
+      - ${BLOCKSCOUT_LOGS:-./logs/}:/app/logs/

@@ -28,6 +28,16 @@ defmodule BlockScoutWeb.Schemas.API.V2.SmartContract.ChainTypeCustomizations do
           required: []
         )
 
+      :fluent ->
+        schema
+        |> Helper.extend_schema(
+          properties: %{
+            package_name: %Schema{type: :string, nullable: true},
+            fluent_metadata: %Schema{type: :object, nullable: true, additionalProperties: true}
+          },
+          required: []
+        )
+
       :zksync ->
         schema
         |> Helper.extend_schema(
@@ -81,7 +91,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.SmartContract do
         has_constructor_args: %Schema{type: :boolean, nullable: true},
         language: %Schema{
           type: :string,
-          enum: ["solidity", "vyper", "yul", "scilla", "stylus_rust", "geas"],
+          enum: ["solidity", "vyper", "yul", "scilla", "stylus_rust", "geas", "fluent_rust"],
           nullable: true
         },
         license_type: %Schema{

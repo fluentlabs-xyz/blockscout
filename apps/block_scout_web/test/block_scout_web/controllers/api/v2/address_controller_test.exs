@@ -18,6 +18,7 @@ defmodule BlockScoutWeb.API.V2.AddressControllerTest do
     Block,
     InternalTransaction,
     Log,
+    Hash,
     PendingOperationsHelper,
     Token,
     Token.Instance,

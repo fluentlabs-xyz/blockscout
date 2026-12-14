@@ -17,6 +17,7 @@ on:
 env:
   OTP_VERSION: '29.1.2'
   ELIXIR_VERSION: '1.20.5'
+  NODE_VERSION: "24.22.1"
   RELEASE_VERSION: 12.1.0
 
 jobs:
@@ -26,6 +27,10 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - id: set-matrix
         run: |
           echo "matrix=$(node -e '
@@ -148,6 +153,10 @@ jobs:
     runs-on: ubuntu-latest
     name: Push all OpenAPI specs
     steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Validate required secrets
         run: |
           if [ -z "${{ secrets.API_SPECS_PAT }}" ]; then

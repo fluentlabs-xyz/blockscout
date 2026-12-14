@@ -23,14 +23,22 @@ services:
     depends_on:
       - db
       - redis-db
+      - smart-contract-verifier
     extends:
       file: ./services/backend.yml
       service: backend
     links:
       - db:database
     environment:
-        ETHEREUM_JSONRPC_VARIANT: 'geth'
-        BLOCK_TRANSFORMER: 'clique'
+        MICROSERVICE_FLUENT_VERIFIER_URL: http://fluent-verifier:8050
+        MICROSERVICE_SC_VERIFIER_FALLBACK_URL: http://smart-contract-verifier:8050
+        DATABASE_URL: ${DATABASE_URL}
+        PORT: "4000"
+
+  smart-contract-verifier:
+    extends:
+      file: ./services/smart-contract-verifier.yml
+      service: smart-contract-verifier
 
   visualizer:
     extends:
@@ -41,13 +49,6 @@ services:
     extends:
       file: ./services/sig-provider.yml
       service: sig-provider
-
-  frontend:
-    depends_on:
-      - backend
-    extends:
-      file: ./services/frontend.yml
-      service: frontend
 
   stats-db-init:
     extends:
@@ -81,11 +82,24 @@ services:
   proxy:
     depends_on:
       - backend
-      - frontend
       - stats
     extends:
       file: ./services/nginx.yml
       service: proxy
+    volumes:
+      - ./proxy/default.conf.backend_only.template:/etc/nginx/templates/default.conf.template
 
-volumes:
-  backend-dets:
+  fluent-verifier:
+    user: root
+    image: ghcr.io/fluentlabs-xyz/fluent-verifier:latest
+    container_name: fluent-verifier
+    platform: linux/amd64
+    depends_on:
+      - backend
+    ports:
+      - "8089:8050"
+    environment:
+      - DOCKER_HOST=unix:///var/run/docker.sock
+      - RUST_LOG=info
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

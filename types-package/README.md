@@ -13,7 +13,7 @@ Build artifacts (`openapi/`, `dist/`) are gitignored; run `npm run build` after 
 ## Prerequisites
 
 - **Elixir / Mix** at the Blockscout repo root (compiled `block_scout_web` app)
-- **Node.js** 18+ (for `openapi-typescript`)
+- **Node.js** 24.22.1 or newer 24.x (for `openapi-typescript`)
 
 ## Generate
 

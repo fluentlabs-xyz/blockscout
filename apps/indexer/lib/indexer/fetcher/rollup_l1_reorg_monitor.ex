@@ -24,29 +24,52 @@ defmodule Indexer.Fetcher.RollupL1ReorgMonitor do
   defp modules_can_use_reorg_monitor do
     chain_type = Application.get_env(:explorer, :chain_type)
 
-    case chain_type do
-      :optimism ->
-        [
-          Indexer.Fetcher.Optimism.Deposit,
-          Indexer.Fetcher.Optimism.OutputRoot,
-          Indexer.Fetcher.Optimism.TransactionBatch,
-          Indexer.Fetcher.Optimism.WithdrawalEvent
-        ]
+    base_modules =
+      case chain_type do
+        :optimism ->
+          [
+            Indexer.Fetcher.Optimism.Deposit,
+            Indexer.Fetcher.Optimism.OutputRoot,
+            Indexer.Fetcher.Optimism.TransactionBatch,
+            Indexer.Fetcher.Optimism.WithdrawalEvent
+          ]
 
-      :scroll ->
-        [
-          Indexer.Fetcher.Scroll.Batch,
-          Indexer.Fetcher.Scroll.BridgeL1
-        ]
+        :scroll ->
+          [
+            Indexer.Fetcher.Scroll.Batch,
+            Indexer.Fetcher.Scroll.BridgeL1
+          ]
 
-      :shibarium ->
-        [
-          Indexer.Fetcher.Shibarium.L1
-        ]
+        :shibarium ->
+          [
+            Indexer.Fetcher.Shibarium.L1
+          ]
 
-      _ ->
-        []
-    end
+        _ ->
+          []
+      end
+
+    base_modules ++ fluent_modules_for_reorg_monitor()
+  end
+
+  defp fluent_modules_for_reorg_monitor do
+    modules = []
+
+    modules =
+      if Application.get_env(:indexer, Indexer.Fetcher.Fluent.BridgeL1.Supervisor, [])[:disabled?] == false do
+        [Indexer.Fetcher.Fluent.BridgeL1 | modules]
+      else
+        modules
+      end
+
+    modules =
+      if Application.get_env(:indexer, Indexer.Fetcher.Fluent.Batch.Supervisor, [])[:disabled?] == false do
+        [Indexer.Fetcher.Fluent.Batch | modules]
+      else
+        modules
+      end
+
+    Enum.reverse(modules)
   end
 
   def child_spec(start_link_arguments) do
@@ -155,7 +178,9 @@ defmodule Indexer.Fetcher.RollupL1ReorgMonitor do
       ) do
     {:ok, latest} = Helper.get_block_number_by_tag("latest", json_rpc_named_arguments, Helper.infinite_retries_number())
 
-    LatestL1BlockNumber.set_block_number(latest)
+    if Process.whereis(LatestL1BlockNumber.cache_name()) do
+      LatestL1BlockNumber.set_block_number(latest)
+    end
 
     if latest < prev_latest do
       Logger.warning("Reorg detected: previous latest block ##{prev_latest}, current latest block ##{latest}.")

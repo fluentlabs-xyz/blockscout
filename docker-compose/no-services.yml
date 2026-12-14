@@ -34,7 +34,10 @@ services:
         DISABLE_WEBAPP: "false"
         API_V1_WRITE_METHODS_DISABLED: "false"
         ADMIN_PANEL_ENABLED: ""
-        RELEASE_VERSION: 9.0.2
+        RELEASE_VERSION: 12.1.0
+        BLOCKSCOUT_VERSION: v12.1.0
+        CHAIN_TYPE: ${CHAIN_TYPE:-fluent}
+        BRIDGED_TOKENS_ENABLED: ${BRIDGED_TOKENS_ENABLED:-true}
     links:
       - db:database
     environment:
@@ -60,7 +63,7 @@ services:
       file: ./services/nginx-explorer.yml
       service: proxy
     volumes:
-      - "./proxy/explorer.conf.template:/etc/nginx/templates/default.conf.template"
+      - "./proxy-no-services/default.conf.template:/etc/nginx/templates/default.conf.template"
 
 volumes:
   backend-dets:

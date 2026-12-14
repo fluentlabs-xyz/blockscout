@@ -39,6 +39,26 @@ defmodule BlockScoutWeb.ChainTest do
       refute Map.has_key?(next_page_params, :items_count)
       refute Map.has_key?(next_page_params, "items_count")
     end
+
+    test "paginates Fluent bridge operations using their nonce and the requested page size" do
+      options = Chain.paging_options(%{items_count: 2})
+      items = for nonce <- [30, 20, 10], do: %Explorer.Chain.Fluent.Bridge{nonce: nonce}
+
+      {page, cursor} = Chain.paginate_list(items, %{items_count: 2, id: 40}, options[:paging_options])
+
+      assert Enum.map(page, & &1.nonce) == [30, 20]
+      assert cursor == %{id: 20}
+    end
+
+    test "paginates Fluent batches by number without echoing the page size" do
+      options = Chain.paging_options(%{items_count: 1})
+      items = for number <- [2, 1], do: %Explorer.Chain.Fluent.Batch{number: number}
+
+      {page, cursor} = Chain.paginate_list(items, %{items_count: 1, number: 3}, options[:paging_options])
+
+      assert Enum.map(page, & &1.number) == [2]
+      assert cursor == %{number: 2}
+    end
   end
 
   describe "token_transfers_next_page_params/3" do
