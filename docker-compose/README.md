@@ -1,93 +1,71 @@
-# Docker-compose configuration
+# Fluent Blockscout Docker Compose
 
-Runs Blockscout locally in Docker containers with [docker-compose](https://github.com/docker/compose).
+This branch supplies the intermediate backend `v11.3.3-patched`. Keep the
+existing frontend during this stage; upgrade it after the v12 backend.
+The Fluent backend image is compiled with `CHAIN_TYPE=fluent` and
+`BRIDGED_TOKENS_ENABLED=true`; set the same values at runtime. Existing
+deployments using the default chain type remain supported by the source.
 
-## Prerequisites
+## Configuration
 
-- Docker v20.10+
-- Docker-compose 2.x.x+
-- Running Ethereum JSON RPC client
+Copy `.env.template` to `.env`, set the database passwords, and generate
+`SECRET_KEY_BASE` with `openssl rand -base64 64`. Set the RPC, chain ID, host,
+frontend settings, and optional Fluent bridge/batch indexing variables for the
+target network. `envs/common-blockscout.env` lists the backend options and
+provides defaults before `.env` overrides them.
 
-## Building Docker containers from source
-
-**Note**: in all below examples, you can use `docker compose` instead of `docker-compose`, if compose v2 plugin is installed in Docker.
-
-```bash
-cd ./docker-compose
-docker-compose up --build
-```
-
-**Note**: if you don't need to make backend customizations, you can run `docker-compose up` in order to launch from pre-build backend Docker image. This will be much faster.
-
-This command uses `docker-compose.yml` by-default, which builds the backend of the explorer into the Docker image and runs 9 Docker containers:
-
-- Postgres 14.x database, which will be available at port 7432 on the host machine.
-- Redis database of the latest version.
-- Blockscout backend with api at /api path.
-- Nginx proxy to bind backend, frontend and microservices.
-- Blockscout explorer at http://localhost.
-
-and 5 containers for microservices (written in Rust):
-
-- [Stats](https://github.com/blockscout/blockscout-rs/tree/main/stats) service with a separate Postgres 14 DB.
-- [Sol2UML visualizer](https://github.com/blockscout/blockscout-rs/tree/main/visualizer) service.
-- [Sig-provider](https://github.com/blockscout/blockscout-rs/tree/main/sig-provider) service.
-- [User-ops-indexer](https://github.com/blockscout/blockscout-rs/tree/main/user-ops-indexer) service.
-
-**Note for Linux users**: Linux users need to run the local node on http://0.0.0.0/ rather than http://127.0.0.1/
-
-## Configs for different Ethereum clients
-
-The repo contains built-in configs for different JSON RPC clients without need to build the image.
-
-| __JSON RPC Client__    | __Docker compose launch command__ |
-| -------- | ------- |
-| Erigon  | `docker-compose -f erigon.yml up -d`    |
-| Geth (suitable for Reth as well) | `docker-compose -f geth.yml up -d`     |
-| Geth Clique    | `docker-compose -f geth-clique-consensus.yml up -d`    |
-| Nethermind, OpenEthereum    | `docker-compose -f nethermind.yml up -d`    |
-| Anvil    | `docker-compose -f anvil.yml up -d`    |
-| HardHat network    | `docker-compose -f hardhat-network.yml up -d`    |
-
-- Running only explorer without DB: `docker-compose -f external-db.yml up -d`. In this case, no db container is created. And it assumes that the DB credentials are provided through `DATABASE_URL` environment variable on the backend container.
-- Running explorer with external backend: `docker-compose -f external-backend.yml up -d`
-- Running explorer with external frontend: `FRONT_PROXY_PASS=http://host.docker.internal:3000/ docker-compose -f external-frontend.yml up -d`
-- Running all microservices: `docker-compose -f microservices.yml up -d`
-- Running only explorer without microservices: `docker-compose -f no-services.yml up -d`
-
-All of the configs assume the Ethereum JSON RPC is running at http://localhost:8545.
-
-In order to stop launched containers, run `docker-compose -f config_file.yml down`, replacing `config_file.yml` with the file name of the config which was previously launched.
-
-You can adjust BlockScout environment variables:
-
-- for backend in `./envs/common-blockscout.env`
-- for frontend in `./envs/common-frontend.env`
-- for stats service in `./envs/common-stats.env`
-- for visualizer in `./envs/common-visualizer.env`
-- for user-ops-indexer in `./envs/common-user-ops-indexer.env`
-
-Descriptions of the ENVs are available
-
-- for [backend](https://docs.blockscout.com/setup/env-variables)
-- for [frontend](https://github.com/blockscout/frontend/blob/main/docs/ENVS.md).
-
-## Running Docker containers via Makefile
-
-Prerequisites are the same, as for docker-compose setup.
-
-Start all containers:
+The database passwords and URLs must agree. The user operations indexer defaults
+to the same Blockscout database password, and its database URL can be overridden
+with `USER_OPS_INDEXER__DATABASE__CONNECT__URL`.
 
 ```bash
-cd ./docker
-make start
+cd docker-compose
+cp .env.template .env
+# Edit .env before starting.
+docker compose config --quiet
+docker compose up -d
 ```
 
-Stop all containers:
+The default stack uses the published Fluent images. To build the backend and NFT
+worker from this checkout, run `docker compose up -d --build`. The branch images
+are published after the backend and frontend fork publication workflows run;
+these new tags must exist before a deployment can pull them.
 
-```bash
-cd ./docker
-make stop
-```
+| Configuration | Purpose |
+| --- | --- |
+| `docker-compose.yml` | Backend, frontend, databases, and microservices |
+| `docker-compose.backend.yml` | Backend and microservices with an external frontend |
+| `docker-compose.dev.yml` | Build the backend locally against a host RPC |
+| `docker-compose.frontend.yml` | Local backend and microservices for frontend development |
+| `docker-compose.test.yml` | PostgreSQL for local backend tests |
+| `no-services.yml` | Backend and frontend without the Rust microservices |
 
-***Note***: Makefile uses the same .env files since it is running docker-compose services inside.
+Select a variant with `docker compose -f <file> config --quiet` and
+`docker compose -f <file> up -d`. The backend-only proxy uses
+`proxy/default.conf.backend_only.template`. Its optional frontend CORS allowlist
+is configured with `CORS_ALLOWED_ORIGIN_REGEX`.
+
+## Upgrading an existing deployment
+
+This is the intermediate release for an existing v10.2.4 database. Follow the
+[staged database upgrade procedure](../FLUENT-DATABASE-UPGRADE.md), complete the
+v10 primary-key migration before starting this release, then let its v11
+address-ID migration complete before moving to v12.1.0.
+
+Back up both databases before starting the new backend, which applies the
+upstream migrations on startup. Keep the existing `.env` credentials and all
+database, Redis, and DETS paths. The Compose files retain PostgreSQL 17; upgrade
+an older PostgreSQL installation separately rather than opening its data
+directory with a different major version.
+
+Stats is pinned to official `v2.19.1`. Versions earlier than `v2.16.0`, including
+the old Fluent fork, query internal transaction columns removed by backend v11
+and cannot be used with this backend. Other Rust service defaults are pinned to
+their stable releases and can be overridden through the existing tag variables.
+Review `STATS__FORCE_UPDATE_ON_START` and chart reindexing separately from the
+backend database migration.
+
+After startup, check backend health, indexer progress, `/api/v2/config`, stats,
+Fluent verification, bridge/batch pages when enabled, and the frontend against
+the target chain. `docker compose config --quiet` validates configuration; it
+does not exercise migrations or live RPC/indexing.

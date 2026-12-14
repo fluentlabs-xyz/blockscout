@@ -23,6 +23,7 @@ services:
     depends_on:
       - db
       - redis-db
+      - smart-contract-verifier
     extends:
       file: ./services/backend.yml
       service: backend
@@ -30,14 +31,21 @@ services:
       context: ..
       dockerfile: ./docker/Dockerfile
       args:
-        RELEASE_VERSION: 9.0.2
+        RELEASE_VERSION: 11.3.3
+        BLOCKSCOUT_VERSION: v11.3.3
+        CHAIN_TYPE: ${CHAIN_TYPE:-fluent}
+        BRIDGED_TOKENS_ENABLED: ${BRIDGED_TOKENS_ENABLED:-true}
     links:
       - db:database
     environment:
-        ETHEREUM_JSONRPC_HTTP_URL: http://host.docker.internal:8545/
-        ETHEREUM_JSONRPC_TRACE_URL: http://host.docker.internal:8545/
-        ETHEREUM_JSONRPC_WS_URL: ws://host.docker.internal:8545/
-        CHAIN_ID: '1337'
+#        ETHEREUM_JSONRPC_HTTP_URL: http://host.docker.internal:8545/
+#        ETHEREUM_JSONRPC_TRACE_URL: http://host.docker.internal:8545/
+#        ETHEREUM_JSONRPC_WS_URL: ws://host.docker.internal:8545/
+#        CHAIN_ID: '1337'
+        MICROSERVICE_FLUENT_VERIFIER_URL: http://fluent-verifier:8050
+        MICROSERVICE_SC_VERIFIER_FALLBACK_URL: http://smart-contract-verifier:8050
+        DATABASE_URL: ${DATABASE_URL}
+        PORT: "4000"
 
   nft_media_handler:
     depends_on:
@@ -49,7 +57,15 @@ services:
       context: ..
       dockerfile: ./docker/Dockerfile
       args:
-        RELEASE_VERSION: 9.0.2
+        RELEASE_VERSION: 11.3.3
+        BLOCKSCOUT_VERSION: v11.3.3
+        CHAIN_TYPE: ${CHAIN_TYPE:-fluent}
+        BRIDGED_TOKENS_ENABLED: ${BRIDGED_TOKENS_ENABLED:-true}
+
+  smart-contract-verifier:
+    extends:
+      file: ./services/smart-contract-verifier.yml
+      service: smart-contract-verifier
 
   visualizer:
     extends:
@@ -105,3 +121,18 @@ services:
     extends:
       file: ./services/nginx.yml
       service: proxy
+
+  fluent-verifier:
+    user: root
+    image: ghcr.io/fluentlabs-xyz/fluent-verifier:latest
+    container_name: fluent-verifier
+    platform: linux/amd64
+    depends_on:
+      - backend
+    ports:
+      - "8089:8050"
+    environment:
+      - DOCKER_HOST=unix:///var/run/docker.sock
+      - RUST_LOG=info
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

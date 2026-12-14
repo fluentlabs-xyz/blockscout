@@ -11,13 +11,21 @@ defmodule BlockScoutWeb.API.V2.VerificationController do
   alias BlockScoutWeb.API.V2.ApiView
   alias Explorer.Chain
   alias Explorer.Chain.SmartContract
-  alias Explorer.SmartContract.{CompilerVersion, RustVerifierInterface, Solidity.CodeCompiler, StylusVerifierInterface}
+  alias Explorer.SmartContract.Fluent.PublisherWorker, as: FluentPublisherWorker
   alias Explorer.SmartContract.Helper
   alias Explorer.SmartContract.Solidity.PublisherWorker, as: SolidityPublisherWorker
   alias Explorer.SmartContract.Solidity.PublishHelper
   alias Explorer.SmartContract.Stylus.PublisherWorker, as: StylusPublisherWorker
   alias Explorer.SmartContract.Vyper.PublisherWorker, as: VyperPublisherWorker
   alias Indexer.Fetcher.OnDemand.ContractCode
+
+  alias Explorer.SmartContract.{
+    CompilerVersion,
+    FluentVerifierInterface,
+    RustVerifierInterface,
+    Solidity.CodeCompiler,
+    StylusVerifierInterface
+  }
 
   action_fallback(BlockScoutWeb.API.V2.FallbackController)
 
@@ -37,21 +45,21 @@ defmodule BlockScoutWeb.API.V2.VerificationController do
 
     verification_options = get_verification_options()
 
-    base_config =
-      %{
-        solidity_evm_versions: CodeCompiler.evm_versions(:solidity),
-        solidity_compiler_versions: solidity_compiler_versions,
-        vyper_compiler_versions: vyper_compiler_versions,
-        verification_options: verification_options,
-        vyper_evm_versions: CodeCompiler.evm_versions(:vyper),
-        is_rust_verifier_microservice_enabled: RustVerifierInterface.enabled?(),
-        license_types: Enum.into(SmartContract.license_types_enum(), %{})
-      }
+    base_config = %{
+      solidity_evm_versions: CodeCompiler.evm_versions(:solidity),
+      solidity_compiler_versions: solidity_compiler_versions,
+      vyper_compiler_versions: vyper_compiler_versions,
+      verification_options: verification_options,
+      vyper_evm_versions: CodeCompiler.evm_versions(:vyper),
+      is_rust_verifier_microservice_enabled: RustVerifierInterface.enabled?(),
+      license_types: Enum.into(SmartContract.license_types_enum(), %{})
+    }
 
     config =
       base_config
       |> maybe_add_zk_options()
       |> maybe_add_stylus_options()
+      |> maybe_add_fluent_options()
 
     conn
     |> json(config)
@@ -74,6 +82,10 @@ defmodule BlockScoutWeb.API.V2.VerificationController do
             do: ["stylus-github-repository" | &1],
             else: &1
           )).()
+      |> (&if(FluentVerifierInterface.enabled?(),
+            do: ["fluent" | &1],
+            else: &1
+          )).()
     end
   end
 
@@ -94,6 +106,16 @@ defmodule BlockScoutWeb.API.V2.VerificationController do
     if StylusVerifierInterface.enabled?() do
       config
       |> Map.put(:stylus_compiler_versions, CompilerVersion.fetch_version_list(:stylus))
+    else
+      config
+    end
+  end
+
+  # Adds Fluent compiler versions to config if Fluent verification is enabled
+  defp maybe_add_fluent_options(config) do
+    if FluentVerifierInterface.enabled?() do
+      config
+      |> Map.put(:fluent_compiler_versions, CompilerVersion.fetch_version_list(:fluent))
     else
       config
     end
@@ -364,6 +386,143 @@ defmodule BlockScoutWeb.API.V2.VerificationController do
     end
   end
 
+  @doc """
+  Initiates verification of a Fluent smart contract.
+
+  This function handles verification for Fluent contracts from both Git
+  repositories and source code archives. It validates the unified request
+  payload and queues a single job type to be processed asynchronously by the
+  `FluentPublisherWorker`.
+
+  ## Parameters
+  - `conn`: The connection struct.
+  - `params`: A map containing the full verification payload:
+    - `address_hash`: Contract address to verify.
+    - `contract_name`: The name of the contract.
+    - `abi`: The contract's ABI.
+    - `compile_settings`: Compilation settings.
+    - `git_source` (optional): Git source details.
+    - `archive_source` (optional): Archive source details.
+
+  ## Returns
+  - A JSON response indicating that the verification has started, or an error.
+  """
+  @spec verification_via_fluent(Plug.Conn.t(), %{String.t() => any()}) :: Plug.Conn.t()
+  def verification_via_fluent(
+        conn,
+        %{
+          "address_hash" => address_hash_string,
+          "contract_name" => _,
+          "abi" => _,
+          "compile_settings" => _
+        } = params
+      ) do
+    Logger.info("API v2: Fluent smart-contract #{address_hash_string} verification request received.")
+
+    with {:not_found, true} <- {:not_found, FluentVerifierInterface.enabled?()},
+         :validated <- validate_address(conn, params, allow_changed_bytecode?: true),
+         # Validate Fluent payload against the current HTTP schema
+         :fluent_request_validated <- validate_fluent_request(params) do
+      # All checks passed, queue the unified job
+      log_sc_verification_started(address_hash_string)
+      Que.add(FluentPublisherWorker, {"fluent", params})
+
+      conn
+      |> put_view(ApiView)
+      |> render(:message, %{message: @sc_verification_started})
+    end
+  end
+
+  # The old functions are now removed.
+  # def verification_via_fluent_github_repository(conn, params) ...
+  # def verification_via_fluent_archive(conn, params) ...
+
+  # Validation helpers specific to Fluent verification requests.
+  defp validate_fluent_request(params) do
+    with :source_validated <- validate_fluent_source(params),
+         :compile_settings_validated <- validate_fluent_compile_settings(params["compile_settings"]) do
+      :fluent_request_validated
+    end
+  end
+
+  defp validate_fluent_source(params) do
+    git_source = Map.get(params, "git_source")
+    archive_source = Map.get(params, "archive_source")
+
+    case {is_map(git_source), is_map(archive_source)} do
+      {true, false} -> validate_fluent_git_source(git_source)
+      {false, true} -> validate_fluent_archive_source(archive_source)
+      {true, true} -> {:error, "Request must contain either 'git_source' or 'archive_source', but not both."}
+      {false, false} -> {:error, "Request must contain either 'git_source' or 'archive_source'."}
+    end
+  end
+
+  defp validate_fluent_git_source(git_source) do
+    repository_url = git_source["repository_url"]
+    commit_ref = git_source["commit_ref"] || git_source["commit_reference"] || git_source["commit"]
+
+    cond do
+      !is_binary(repository_url) or repository_url == "" ->
+        {:error, "git_source.repository_url is required"}
+
+      !is_binary(commit_ref) or commit_ref == "" ->
+        {:error, "git_source.commit_ref is required"}
+
+      true ->
+        :source_validated
+    end
+  end
+
+  defp validate_fluent_archive_source(archive_source) do
+    content = archive_source["content"]
+
+    if is_binary(content) and content != "" do
+      :source_validated
+    else
+      {:error, "archive_source.content is required"}
+    end
+  end
+
+  defp validate_fluent_compile_settings(settings) when is_map(settings) do
+    sdk_version = settings["sdk_version"]
+
+    cond do
+      !is_binary(sdk_version) or sdk_version == "" ->
+        {:error, "compile_settings.sdk_version is required"}
+
+      Map.has_key?(settings, "features") and !is_list(settings["features"]) ->
+        {:error, "compile_settings.features must be an array of strings"}
+
+      Map.has_key?(settings, "rust_flags") and !is_list(settings["rust_flags"]) ->
+        {:error, "compile_settings.rust_flags must be an array of strings"}
+
+      true ->
+        validate_fluent_scalar_compile_settings(settings)
+    end
+  end
+
+  defp validate_fluent_compile_settings(_), do: {:error, "compile_settings must be an object"}
+
+  defp validate_fluent_scalar_compile_settings(settings) do
+    cond do
+      Map.has_key?(settings, "no_default_features") and !is_boolean(settings["no_default_features"]) ->
+        {:error, "compile_settings.no_default_features must be a boolean"}
+
+      invalid_optional_string_setting?(settings, "rust_toolchain") ->
+        {:error, "compile_settings.rust_toolchain must be a string"}
+
+      invalid_optional_string_setting?(settings, "manifest_path") ->
+        {:error, "compile_settings.manifest_path must be a string"}
+
+      true ->
+        :compile_settings_validated
+    end
+  end
+
+  defp invalid_optional_string_setting?(settings, key) do
+    Map.has_key?(settings, key) and !is_binary(settings[key]) and !is_nil(settings[key])
+  end
+
   defp parse_interfaces(interfaces) do
     cond do
       is_binary(interfaces) ->
@@ -396,7 +555,7 @@ defmodule BlockScoutWeb.API.V2.VerificationController do
     end
   end
 
-  defp validate_address(conn, %{"address_hash" => address_hash_string} = params) do
+  defp validate_address(conn, %{"address_hash" => address_hash_string} = params, options \\ []) do
     with {:format, {:ok, address_hash}} <- {:format, Chain.string_to_address_hash(address_hash_string)},
          {:not_a_smart_contract, {:ok, _bytecode}} <-
            {:not_a_smart_contract,
@@ -404,10 +563,20 @@ defmodule BlockScoutWeb.API.V2.VerificationController do
             |> AccessHelper.conn_to_ip_string()
             |> ContractCode.get_or_fetch_bytecode(address_hash)},
          {:ok, false} <- AccessHelper.restricted_access?(address_hash_string, params),
-         {:already_verified, false} <-
-           {:already_verified, SmartContract.verified_with_full_match?(address_hash, @api_true)} do
+         {:already_verified, false} <- {:already_verified, already_verified?(address_hash, options)} do
       :validated
     end
+  end
+
+  defp already_verified?(address_hash, allow_changed_bytecode?: true) do
+    case SmartContract.address_hash_to_smart_contract(address_hash, @api_true) do
+      %SmartContract{partially_verified: false, is_changed_bytecode: false} -> true
+      _ -> false
+    end
+  end
+
+  defp already_verified?(address_hash, _options) do
+    SmartContract.verified_with_full_match?(address_hash, @api_true)
   end
 
   defp check_microservice do

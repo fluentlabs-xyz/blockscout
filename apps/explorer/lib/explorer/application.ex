@@ -233,7 +233,8 @@ defmodule Explorer.Application do
         |> configure_chain_type_dependent_process([
           :optimism,
           :scroll,
-          :shibarium
+          :shibarium,
+          :fluent
         ])
         |> only_in_mode(:indexer),
         configure_chain_type_dependent_con_cache(),

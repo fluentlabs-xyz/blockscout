@@ -12,7 +12,10 @@ defmodule Explorer.Chain.Import.Stage.Main do
     Runner.Tokens,
     Runner.Address.CoinBalances,
     Runner.Address.CoinBalancesDaily,
-    Runner.Transactions
+    Runner.Transactions,
+    Runner.Fluent.BatchBundles,
+    Runner.Fluent.Batches,
+    Runner.Fluent.BridgeOperations
   ]
 
   @impl Stage

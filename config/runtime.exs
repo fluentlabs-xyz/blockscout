@@ -608,7 +608,10 @@ config :explorer, Explorer.Market.Fetcher.Token,
     ConfigHelper.parse_integer_env_var(
       "MARKET_TOKENS_MAX_BATCH_SIZE",
       ConfigHelper.parse_integer_env_var("TOKEN_EXCHANGE_RATE_MAX_BATCH_SIZE", 500)
-    )
+    ),
+  match_by_foreign_bridged_address?:
+    ConfigHelper.parse_bool_env_var("MARKET_TOKENS_MATCH_BY_FOREIGN_BRIDGED_ADDRESS", "false"),
+  foreign_bridged_chain_id: ConfigHelper.parse_integer_env_var("MARKET_TOKENS_FOREIGN_BRIDGED_CHAIN_ID", 1)
 
 token_list_url = ConfigHelper.parse_url_env_var("TOKEN_LIST_URL")
 
@@ -761,6 +764,13 @@ config :explorer, Explorer.SmartContract.RustVerifierInterfaceBehaviour,
   eth_bytecode_db?: enabled? && type == "eth_bytecode_db",
   api_key: System.get_env("MICROSERVICE_SC_VERIFIER_API_KEY")
 
+# A self-hosted smart-contract-verifier that verifies compiler versions the service above does not list yet.
+sc_verifier_fallback_url = ConfigHelper.parse_url_env_var("MICROSERVICE_SC_VERIFIER_FALLBACK_URL")
+
+config :explorer, Explorer.SmartContract.RustVerifierFallbackInterface,
+  service_url: sc_verifier_fallback_url,
+  enabled: enabled? && !is_nil(sc_verifier_fallback_url)
+
 config :explorer, Explorer.Visualize.Sol2uml,
   service_url: ConfigHelper.parse_url_env_var("MICROSERVICE_VISUALIZE_SOL2UML_URL"),
   enabled: ConfigHelper.parse_bool_env_var("MICROSERVICE_VISUALIZE_SOL2UML_ENABLED")
@@ -788,6 +798,9 @@ config :explorer, Explorer.MicroserviceInterfaces.Metadata,
 
 config :explorer, Explorer.SmartContract.StylusVerifierInterface,
   service_url: ConfigHelper.parse_url_env_var("MICROSERVICE_STYLUS_VERIFIER_URL")
+
+config :explorer, Explorer.SmartContract.FluentVerifierInterface,
+  service_url: ConfigHelper.parse_url_env_var("MICROSERVICE_FLUENT_VERIFIER_URL")
 
 config :explorer, Explorer.MicroserviceInterfaces.MultichainSearch,
   api_key: System.get_env("MICROSERVICE_MULTICHAIN_SEARCH_API_KEY"),
@@ -998,9 +1011,12 @@ config :explorer, Explorer.Migrator.BackfillTokenCounters,
   timeout: ConfigHelper.parse_time_env_var("MIGRATION_BACKFILL_TOKEN_COUNTERS_TIMEOUT", "100ms")
 
 config :explorer, Explorer.Chain.BridgedToken,
+  enabled: ConfigHelper.parse_bool_env_var("BRIDGED_TOKENS_ENABLED"),
   eth_omni_bridge_mediator: System.get_env("BRIDGED_TOKENS_ETH_OMNI_BRIDGE_MEDIATOR"),
   bsc_omni_bridge_mediator: System.get_env("BRIDGED_TOKENS_BSC_OMNI_BRIDGE_MEDIATOR"),
   poa_omni_bridge_mediator: System.get_env("BRIDGED_TOKENS_POA_OMNI_BRIDGE_MEDIATOR"),
+  token_deployer: System.get_env("BRIDGED_TOKENS_TOKEN_DEPLOYER_ADDRESS"),
+  token_deployer_source_chain_id: System.get_env("BRIDGED_TOKENS_TOKEN_DEPLOYER_SOURCE_CHAIN_ID"),
   amb_bridge_mediators: System.get_env("BRIDGED_TOKENS_AMB_BRIDGE_MEDIATORS"),
   foreign_json_rpc: System.get_env("BRIDGED_TOKENS_FOREIGN_JSON_RPC", "")
 
@@ -1177,7 +1193,12 @@ config :indexer,
   internal_transactions_fetch_order:
     ConfigHelper.parse_catalog_value("INDEXER_INTERNAL_TRANSACTIONS_FETCH_ORDER", ["asc", "desc"], true, "asc"),
   handle_partially_imported_block_interval:
-    ConfigHelper.parse_time_env_var("INDEXER_HANDLE_PARTIALLY_IMPORTED_BLOCK_INTERVAL", "1s")
+    ConfigHelper.parse_time_env_var("INDEXER_HANDLE_PARTIALLY_IMPORTED_BLOCK_INTERVAL", "1s"),
+  static_validator_address: System.get_env("FLUENT_VALIDATOR_ADDRESS")
+
+config :indexer, Indexer.Fetcher.ContractCode,
+  retry_attempts: ConfigHelper.parse_integer_env_var("INDEXER_CONTRACT_CODE_RETRY_ATTEMPTS", 3),
+  retry_delay_ms: ConfigHelper.parse_integer_env_var("INDEXER_CONTRACT_CODE_RETRY_DELAY_MS", 800)
 
 config :indexer, :ipfs,
   gateway_url: ConfigHelper.parse_url_env_var("IPFS_GATEWAY_URL", "https://ipfs.io/ipfs"),
@@ -1805,6 +1826,33 @@ config :indexer, Indexer.Fetcher.Scroll.BridgeL1.Supervisor, disabled?: ConfigHe
 config :indexer, Indexer.Fetcher.Scroll.BridgeL2.Supervisor, disabled?: ConfigHelper.chain_type() != :scroll
 
 config :indexer, Indexer.Fetcher.Scroll.Batch.Supervisor, disabled?: ConfigHelper.chain_type() != :scroll
+
+fluent_bridge_enabled? = ConfigHelper.parse_bool_env_var("INDEXER_FLUENT_BRIDGE_ENABLED", "false")
+fluent_batch_enabled? = ConfigHelper.parse_bool_env_var("INDEXER_FLUENT_BATCH_ENABLED", "false")
+
+config :indexer, Indexer.Fetcher.Fluent,
+  l1_eth_get_logs_range_size: ConfigHelper.parse_integer_env_var("INDEXER_FLUENT_L1_ETH_GET_LOGS_RANGE_SIZE", 250),
+  l2_eth_get_logs_range_size: ConfigHelper.parse_integer_env_var("INDEXER_FLUENT_L2_ETH_GET_LOGS_RANGE_SIZE", 1_000),
+  rpc: System.get_env("INDEXER_FLUENT_L1_RPC")
+
+config :indexer, Indexer.Fetcher.Fluent.BridgeL1,
+  bridge_contract: System.get_env("INDEXER_FLUENT_L1_BRIDGE_CONTRACT"),
+  start_block: ConfigHelper.parse_integer_or_nil_env_var("INDEXER_FLUENT_L1_BRIDGE_START_BLOCK")
+
+config :indexer, Indexer.Fetcher.Fluent.BridgeL2,
+  bridge_contract: System.get_env("INDEXER_FLUENT_L2_BRIDGE_CONTRACT"),
+  start_block: ConfigHelper.parse_integer_env_var("INDEXER_FLUENT_L2_BRIDGE_START_BLOCK", first_block)
+
+config :indexer, Indexer.Fetcher.Fluent.Batch,
+  fluent_chain_contract: System.get_env("INDEXER_FLUENT_L1_BATCH_CHAIN_CONTRACT"),
+  start_block: ConfigHelper.parse_integer_or_nil_env_var("INDEXER_FLUENT_L1_BATCH_START_BLOCK"),
+  eip4844_blobs_api_url: System.get_env("INDEXER_FLUENT_L1_BATCH_BLOCKSCOUT_BLOBS_API_URL", "")
+
+config :indexer, Indexer.Fetcher.Fluent.BridgeL1.Supervisor, disabled?: not fluent_bridge_enabled?
+
+config :indexer, Indexer.Fetcher.Fluent.BridgeL2.Supervisor, disabled?: not fluent_bridge_enabled?
+
+config :indexer, Indexer.Fetcher.Fluent.Batch.Supervisor, disabled?: not fluent_batch_enabled?
 
 config :indexer, Indexer.Utils.EventNotificationsCleaner,
   interval: ConfigHelper.parse_time_env_var("INDEXER_DB_EVENT_NOTIFICATIONS_CLEANUP_INTERVAL", "2m"),

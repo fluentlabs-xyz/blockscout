@@ -57,6 +57,29 @@ defmodule Explorer.Utility.VersionUpgrade do
     validate_upgrade(stored_current_version, current_version)
   end
 
+  @doc """
+  Validates the upgrade before any repository migrations run.
+
+  Backported from v12 so a rejected v10-to-v11 upgrade leaves the old schema
+  available to complete its required background migrations.
+  """
+  @spec validate_before_migrations() :: :ok
+  def validate_before_migrations do
+    cond do
+      Application.get_env(:explorer, __MODULE__, [])[:enabled] != true ->
+        :ok
+
+      not table_exists?("blocks") ->
+        :ok
+
+      not table_exists?("constants") ->
+        validate_upgrade(nil, to_string(Application.spec(:explorer, :vsn)))
+
+      true ->
+        validate_current_upgrade()
+    end
+  end
+
   def validate_upgrade(nil, to_version) do
     case find_applicable_rule(to_version) do
       nil ->
@@ -120,6 +143,11 @@ defmodule Explorer.Utility.VersionUpgrade do
   end
 
   defp validate_required_migrations!(_to_version, _rule), do: :ok
+
+  defp table_exists?(table_name) do
+    %{rows: [[exists?]]} = Repo.query!("SELECT to_regclass($1) IS NOT NULL", [table_name])
+    exists?
+  end
 
   defp raise_wrong_version(from_version, to_version, min_from) do
     raise "Upgrade to #{to_version} is allowed only from version #{min_from} and higher. Current previous version: #{from_version || "(empty)"}"

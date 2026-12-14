@@ -5,6 +5,7 @@ defmodule Explorer.ReleaseTasks do
   """
 
   alias Ecto.Migrator
+  alias Explorer.Utility.VersionUpgrade
 
   @start_apps [
     :crypto,
@@ -78,6 +79,9 @@ defmodule Explorer.ReleaseTasks do
   end
 
   defp run_migrations do
+    IO.puts("Validating version upgrade..")
+    VersionUpgrade.validate_before_migrations()
+
     Enum.each(repos(), &run_migrations_for/1)
   end
 
